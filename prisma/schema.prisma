@@ -1,0 +1,219 @@
+// prisma/schema.prisma
+// Base de données PostgreSQL (Neon) pour l'Extranet ARCHI-MED
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ─── UTILISATEURS ───────────────────────────────────────────
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String   // bcrypt hash
+  role      Role     @default(COMPANY)
+  name      String
+  initials  String   @db.VarChar(3)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Si role = COMPANY, lien vers l'entreprise
+  company   Company? @relation(fields: [companyId], references: [id])
+  companyId String?
+
+  sessions  Session[]
+}
+
+enum Role {
+  ADMIN
+  COMPANY
+}
+
+// Sessions JWT stockées en base (NextAuth)
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ─── ENTREPRISES ─────────────────────────────────────────────
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  contact   String   // nom du tuteur entreprise
+  email     String   @unique
+  tel       String?
+  secteur   String?
+  ville     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users     User[]
+  students  Student[]
+  documents Document[]
+  absences  Absence[]
+  notifications Notification[]
+}
+
+// ─── APPRENANTS ───────────────────────────────────────────────
+model Student {
+  id         String        @id @default(cuid())
+  nom        String
+  email      String        @unique
+  formation  String        @default("SAMA")
+  statut     StudentStatus @default(ENTREPRISE)
+  moyenne    Float?
+  tuteur     String?       // tuteur école
+  dossier    DossierStatus @default(INCOMPLET)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  company    Company  @relation(fields: [companyId], references: [id])
+  companyId  String
+
+  absences   Absence[]
+  documents  Document[]
+  presences  Presence[]
+  plannings  Planning[]
+  bulletins  Bulletin[]
+}
+
+enum StudentStatus {
+  ENTREPRISE
+  ECOLE
+  ABSENT
+}
+
+enum DossierStatus {
+  COMPLET
+  INCOMPLET
+}
+
+// ─── PLANNING ────────────────────────────────────────────────
+model Planning {
+  id        String      @id @default(cuid())
+  student   Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  studentId String
+  weekLabel String      // ex: "2024-W20"
+  lundi     DayStatus   @default(VIDE)
+  mardi     DayStatus   @default(VIDE)
+  mercredi  DayStatus   @default(VIDE)
+  jeudi     DayStatus   @default(VIDE)
+  vendredi  DayStatus   @default(VIDE)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@unique([studentId, weekLabel])
+}
+
+enum DayStatus {
+  ENT    // en entreprise
+  ECOLE  // à l'école
+  ABS    // absent
+  VIDE   // non renseigné
+}
+
+// ─── ABSENCES ────────────────────────────────────────────────
+model Absence {
+  id          String       @id @default(cuid())
+  student     Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  studentId   String
+  company     Company      @relation(fields: [companyId], references: [id])
+  companyId   String
+  date        DateTime     @db.Date
+  motif       AbsenceMotif @default(NON_JUSTIFIEE)
+  commentaire String?
+  statut      AbsenceStatus @default(NON_JUSTIFIEE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+enum AbsenceMotif {
+  NON_JUSTIFIEE
+  MALADIE
+  CONGE
+  AUTRE
+}
+
+enum AbsenceStatus {
+  NON_JUSTIFIEE
+  JUSTIFIEE
+}
+
+// ─── PRÉSENCES ────────────────────────────────────────────────
+model Presence {
+  id        String        @id @default(cuid())
+  student   Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  studentId String
+  date      DateTime      @db.Date
+  statut    PresenceStatus @default(PRESENT)
+  createdAt DateTime      @default(now())
+
+  @@unique([studentId, date])
+}
+
+enum PresenceStatus {
+  PRESENT  // 1
+  ECOLE    // 2
+  ABSENT   // 3
+}
+
+// ─── DOCUMENTS ───────────────────────────────────────────────
+model Document {
+  id          String       @id @default(cuid())
+  nom         String
+  type        DocumentType
+  statut      DocStatut    @default(ENVOYE)
+  fileUrl     String?      // URL Vercel Blob ou stockage externe
+  fileKey     String?      // clé de stockage
+  company     Company      @relation(fields: [companyId], references: [id])
+  companyId   String
+  student     Student?     @relation(fields: [studentId], references: [id])
+  studentId   String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+enum DocumentType {
+  CONVENTION
+  LIVRET
+  PRESENCE
+  AUTRE
+}
+
+enum DocStatut {
+  SIGNE
+  A_SIGNER
+  ENVOYE
+}
+
+// ─── BULLETINS ───────────────────────────────────────────────
+model Bulletin {
+  id        String   @id @default(cuid())
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  studentId String
+  semestre  String   // ex: "S1 2023-2024"
+  moyenne   Float
+  mention   String?
+  fileUrl   String?
+  createdAt DateTime @default(now())
+}
+
+// ─── NOTIFICATIONS ───────────────────────────────────────────
+model Notification {
+  id        String   @id @default(cuid())
+  titre     String
+  corps     String
+  company   Company? @relation(fields: [companyId], references: [id])
+  companyId String?  // null = toutes les entreprises
+  unread    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
